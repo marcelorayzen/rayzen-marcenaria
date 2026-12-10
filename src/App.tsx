@@ -8,6 +8,7 @@ import {
   type Part,
 } from "./furnitureEngine";
 import type {
+  Evidence,
   Measurement,
   MeasurementConfidence,
   Observation,
@@ -73,6 +74,17 @@ import { buildReleaseChecklist, openReadinessItems } from "./technicalRelease";
 import { parseProjectChatMessage } from "./projectChat";
 import { CuttingPlanPanel } from "./CuttingPlanPanel";
 import { PhotoAttachmentPanel } from "./PhotoAttachmentPanel";
+import { AssistantSurveyPanel } from "./AssistantSurveyPanel";
+import { requestChatProposal } from "./assistantClient";
+import type { ChatTurn, SurveyContextRecord } from "./assistantRequest";
+import {
+  applyCounterChatProposal,
+  type CounterChatDecision,
+  type CounterChatProposal,
+} from "./counterChatProposal";
+import { applySurveyProposal, type SurveyDecision, type SurveyProposalBatch } from "./surveyProposal";
+import { BrowserPhotoAttachments, type PhotoAttachment } from "./photoAttachments";
+import { photoStorageKey } from "./PhotoAttachmentPanel";
 import { ProjectCatalogPanel } from "./ProjectCatalogPanel";
 import "./scene.css";
 
@@ -109,6 +121,7 @@ interface Revision {
   walls: Wall[];
   counterPlacement?: WallPlacement;
   specifications: ProjectSpecification[];
+  evidence: Evidence[];
 }
 
 const demoProject = {
@@ -133,6 +146,7 @@ function createDemoSnapshot(
   specifications: ProjectSpecification[] = [],
   walls: Wall[] = [],
   counterPlacement?: WallPlacement,
+  evidence: Evidence[] = [],
 ): ProjectSnapshot {
   return {
     schemaVersion: 1,
@@ -142,7 +156,7 @@ function createDemoSnapshot(
       number,
       createdAt,
     },
-    evidence: [],
+    evidence: evidence.map((item) => ({ ...item, attribution: { ...item.attribution } })),
     measurements: measurements.map((measurement) => ({ ...measurement })),
     observations: observations.map((observation) => ({
       ...observation,
@@ -197,6 +211,7 @@ function revisionFromSnapshot(snapshot: ProjectSnapshot): Revision {
     number: snapshot.revision.number,
     savedAt: formatRevisionTimestamp(new Date(snapshot.revision.createdAt)),
     parameters: { ...counter.parameters },
+    evidence: snapshot.evidence.map((item) => ({ ...item, attribution: { ...item.attribution } })),
     measurements: snapshot.measurements.map((measurement) => ({ ...measurement })),
     observations: snapshot.observations.map((observation) => ({
       ...observation,
@@ -372,6 +387,10 @@ export default function App() {
   const [teamMessage, setTeamMessage] = useState<string | null>(null);
   const [chatInput, setChatInput] = useState("");
   const [chatMessage, setChatMessage] = useState<string | null>(null);
+  const [chatHistory, setChatHistory] = useState<ChatTurn[]>([]);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [assistantProposal, setAssistantProposal] = useState<CounterChatProposal | null>(null);
+  const [assistantDecisions, setAssistantDecisions] = useState<Record<string, CounterChatDecision>>({});
 
   const issues = validateCounter(parameters);
   const model = useMemo(
@@ -414,6 +433,20 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remoteRevisionIdForGates, authUser?.id]);
   const openReleaseItems = openReadinessItems(manufacturingReadiness);
+  const assistantAvailable = isSupabaseConfigured && authUser !== null && authUser.profileReady;
+  const assistantDisabledReason = !assistantAvailable
+    ? "Faça login com um perfil interno para usar o assistente."
+    : isDirty
+      ? "Salve ou corrija o rascunho antes de usar o assistente."
+      : approvalState?.approval || approvalState?.release
+        ? "Esta revisão já foi aprovada ou liberada; o assistente não altera revisões fechadas."
+        : null;
+  const surveyContext: SurveyContextRecord[] = [
+    ...savedRevision.measurements.map((item) => ({ id: item.id, kind: "measurement" as const, text: `${item.label}: ${item.value} mm (${item.context})`.slice(0, 500) })),
+    ...savedRevision.observations.map((item) => ({ id: item.id, kind: "observation" as const, text: item.text.slice(0, 500) })),
+    ...savedRevision.pendingItems.map((item) => ({ id: item.id, kind: "pending-item" as const, text: item.description.slice(0, 500) })),
+    ...savedRevision.physicalConstraints.map((item) => ({ id: item.id, kind: "constraint" as const, text: item.label.slice(0, 500) })),
+  ].slice(0, 100);
 
   const pendingPreview = useMemo(
     () =>
@@ -467,6 +500,7 @@ export default function App() {
         savedRevision.specifications,
         savedRevision.walls,
         savedRevision.counterPlacement,
+        savedRevision.evidence,
       ),
     );
     persistDemoRepository(repository);
@@ -504,7 +538,143 @@ export default function App() {
     setPendingProposal(proposal);
   }
 
-  function submitProjectChat() {
+  async function submitProjectChat() {
+    if (assistantAvailable) {
+      if (assistantDisabledReason) {
+        setChatMessage(assistantDisabledReason);
+        return;
+      }
+      const message = chatInput.trim();
+      setChatBusy(true);
+      setAssistantProposal(null);
+      setAssistantDecisions({});
+      try {
+        const result = await requestChatProposal({
+          kind: "chat",
+          projectId: demoProject.id,
+          baseRevisionId: savedRevision.id,
+          message,
+          parameters: savedRevision.parameters,
+          history: chatHistory.slice(-10),
+        });
+        if (result.status === "error") {
+          setChatMessage(result.message);
+          return;
+        }
+        setChatHistory((current) => [
+          ...current,
+          { role: "user" as const, text: message },
+          { role: "assistant" as const, text: result.proposal.reply },
+        ].slice(-10));
+        setChatMessage(result.proposal.reply);
+        if (result.proposal.operations.length > 0) setAssistantProposal(result.proposal);
+        setChatInput("");
+      } finally {
+        setChatBusy(false);
+      }
+      return;
+    }
+    submitLocalProjectChat();
+  }
+
+  function acceptAssistantChatProposal() {
+    if (assistantProposal === null) return;
+    const result = applyCounterChatProposal(
+      savedRevision.parameters,
+      savedRevision.id,
+      assistantProposal,
+      assistantDecisions,
+    );
+    if (result.status === "invalid") {
+      setChatMessage(result.issues[0]!.message);
+      return;
+    }
+    const nextNumber = savedRevision.number + 1;
+    repository.saveRevision(
+      createDemoSnapshot(
+        result.parameters,
+        nextNumber,
+        new Date().toISOString(),
+        savedRevision.measurements,
+        savedRevision.observations,
+        savedRevision.pendingItems,
+        savedRevision.physicalConstraints,
+        savedRevision.specifications,
+        savedRevision.walls,
+        savedRevision.counterPlacement,
+        savedRevision.evidence,
+      ),
+    );
+    persistDemoRepository(repository);
+    setParameters(result.parameters);
+    setRevisions(repository.listRevisions(demoProject.id).map(revisionFromSnapshot));
+    setAssistantProposal(null);
+    setAssistantDecisions({});
+    setChatMessage(`Revisão ${nextNumber} criada com ${result.acceptedCount} alteração(ões) aceita(s).`);
+  }
+
+  function applyAssistantSurvey(
+    batch: SurveyProposalBatch,
+    decisions: Record<string, SurveyDecision>,
+    photos: PhotoAttachment[],
+  ): string | null {
+    if (assistantDisabledReason) return assistantDisabledReason;
+    const snapshots = repository.listRevisions(demoProject.id);
+    const base = snapshots[snapshots.length - 1]!;
+    const acceptedAt = new Date().toISOString();
+    const acceptedBy = authUser?.displayName ?? authUser?.id ?? "usuario-autenticado";
+    const knownEvidence = new Set(base.evidence.map((item) => item.id));
+    const photoEvidence: Evidence[] = photos
+      .filter((photo) => !knownEvidence.has(photo.id))
+      .map((photo) => ({
+        id: photo.id,
+        kind: "photo",
+        label: photo.note || photo.fileName,
+        attribution: { origin: "field", recordedBy: acceptedBy, recordedAt: photo.createdAt, confidence: "observed" },
+      }));
+    const stamp = Date.now().toString(36);
+    const result = applySurveyProposal(
+      { ...base, evidence: [...base.evidence, ...photoEvidence] },
+      batch,
+      decisions,
+      { acceptedBy, acceptedAt, newId: (tempId) => `ai-${stamp}-${tempId}` },
+    );
+    if (result.status === "invalid") return result.issues[0]!.message;
+    const nextNumber = savedRevision.number + 1;
+    try {
+      repository.saveRevision(
+        createDemoSnapshot(
+          savedRevision.parameters,
+          nextNumber,
+          acceptedAt,
+          result.snapshot.measurements,
+          result.snapshot.observations,
+          result.snapshot.pendingItems,
+          savedRevision.physicalConstraints,
+          savedRevision.specifications,
+          savedRevision.walls,
+          savedRevision.counterPlacement,
+          result.snapshot.evidence,
+        ),
+      );
+    } catch (caught) {
+      return caught instanceof Error ? caught.message : "Não foi possível registrar a revisão.";
+    }
+    persistDemoRepository(repository);
+    const nextRevisions = repository.listRevisions(demoProject.id);
+    const nextRevisionId = nextRevisions[nextRevisions.length - 1]!.revision.id;
+    try {
+      // Keep the cited photos viewable on the new revision (still local-only).
+      new BrowserPhotoAttachments(window.localStorage, photoStorageKey(demoProject.id, nextRevisionId))
+        .save(photos.map((photo) => ({ ...photo, revisionId: nextRevisionId })));
+    } catch {
+      // Storage full: the records keep their evidence ids; the images stay on the previous revision.
+    }
+    setRevisions(nextRevisions.map(revisionFromSnapshot));
+    return null;
+  }
+
+  function submitLocalProjectChat() {
     const command = parseProjectChatMessage(chatInput);
     if (command.kind === "unsupported") {
       setChatMessage(command.message);
@@ -564,6 +734,7 @@ export default function App() {
         savedRevision.specifications,
         savedRevision.walls,
         savedRevision.counterPlacement,
+        savedRevision.evidence,
       ),
     );
     persistDemoRepository(repository);
@@ -630,6 +801,7 @@ export default function App() {
         savedRevision.specifications,
         savedRevision.walls,
         savedRevision.counterPlacement,
+        savedRevision.evidence,
       ),
     );
     persistDemoRepository(repository);
@@ -682,6 +854,7 @@ export default function App() {
         savedRevision.specifications,
         savedRevision.walls,
         savedRevision.counterPlacement,
+        savedRevision.evidence,
       ),
     );
     persistDemoRepository(repository);
@@ -730,6 +903,7 @@ export default function App() {
         savedRevision.specifications,
         savedRevision.walls,
         savedRevision.counterPlacement,
+        savedRevision.evidence,
       ),
     );
     persistDemoRepository(repository);
@@ -772,6 +946,7 @@ export default function App() {
         savedRevision.specifications,
         savedRevision.walls,
         savedRevision.counterPlacement,
+        savedRevision.evidence,
       ),
     );
     persistDemoRepository(repository);
@@ -840,6 +1015,7 @@ export default function App() {
         savedRevision.specifications,
         savedRevision.walls,
         savedRevision.counterPlacement,
+        savedRevision.evidence,
       ),
     );
     persistDemoRepository(repository);
@@ -902,6 +1078,7 @@ export default function App() {
         savedRevision.specifications,
         nextWalls,
         savedRevision.counterPlacement,
+        savedRevision.evidence,
       ),
     );
     persistDemoRepository(repository);
@@ -944,6 +1121,7 @@ export default function App() {
         savedRevision.specifications,
         savedRevision.walls,
         placement,
+        savedRevision.evidence,
       ),
     );
     persistDemoRepository(repository);
@@ -993,6 +1171,7 @@ export default function App() {
         nextSpecifications,
         savedRevision.walls,
         savedRevision.counterPlacement,
+        savedRevision.evidence,
       ),
     );
     persistDemoRepository(repository);
@@ -1437,6 +1616,16 @@ export default function App() {
           />
         </section>
         <PhotoAttachmentPanel projectId={demoProject.id} revisionId={savedRevision.id} />
+        {assistantAvailable ? (
+          <AssistantSurveyPanel
+            key={savedRevision.id}
+            projectId={demoProject.id}
+            revisionId={savedRevision.id}
+            context={surveyContext}
+            disabledReason={assistantDisabledReason}
+            onApply={applyAssistantSurvey}
+          />
+        ) : null}
         <ProjectCatalogPanel projectId={demoProject.id} remoteProjectId={latestSyncItem?.remoteProjectId ?? null} />
 
         <section className="history-section" aria-labelledby="history-title">
@@ -1718,7 +1907,10 @@ export default function App() {
 
             <div className="chat-area" aria-labelledby="chat-title">
               <span className="small-label" id="chat-title">CONVERSA DE PROJETO</span>
-              <p>Descreva uma alteração. A conversa gera apenas uma proposta para sua confirmação.</p>
+              <p>
+                Descreva uma alteração. A conversa gera apenas uma proposta para sua confirmação.
+                {assistantAvailable ? " Respostas pelo assistente Claude." : " Modo local: entende comandos simples como “largura 900 mm”."}
+              </p>
               <div className="proposal-input-row">
                 <label>
                   Mensagem
@@ -1730,11 +1922,37 @@ export default function App() {
                     aria-label="Mensagem para a conversa de projeto"
                   />
                 </label>
-                <button className="proposal-button" type="button" onClick={submitProjectChat} disabled={chatInput.trim().length === 0}>
-                  Propor
+                <button className="proposal-button" type="button" onClick={() => void submitProjectChat()} disabled={chatBusy || chatInput.trim().length === 0}>
+                  {chatBusy ? "Pensando…" : "Propor"}
                 </button>
               </div>
               {chatMessage ? <p className="proposal-message" role="status">{chatMessage}</p> : null}
+              {assistantProposal ? (
+                <div className="assistant-proposal">
+                  <ul>
+                    {assistantProposal.operations.map((operation) => (
+                      <li key={operation.field}>
+                        <span>
+                          {operation.field}: {savedRevision.parameters[operation.field]} → {operation.value} mm · {operation.reason}
+                        </span>
+                        <span>
+                          <button type="button" aria-pressed={assistantDecisions[operation.field] === "accept"} onClick={() => setAssistantDecisions((current) => ({ ...current, [operation.field]: "accept" }))}>Aceitar</button>
+                          <button type="button" aria-pressed={assistantDecisions[operation.field] === "reject"} onClick={() => setAssistantDecisions((current) => ({ ...current, [operation.field]: "reject" }))}>Rejeitar</button>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <small>Proposto por {assistantProposal.source.provider} · {assistantProposal.source.model}. O motor valida o resultado antes de criar a revisão.</small>
+                  <button
+                    className="proposal-button"
+                    type="button"
+                    onClick={acceptAssistantChatProposal}
+                    disabled={!assistantProposal.operations.every((operation) => assistantDecisions[operation.field] !== undefined)}
+                  >
+                    Criar revisão com itens aceitos
+                  </button>
+                </div>
+              ) : null}
             </div>
 
             <div className="proposal-area" aria-labelledby="proposal-title">

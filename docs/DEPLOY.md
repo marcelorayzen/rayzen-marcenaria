@@ -53,6 +53,27 @@ A chave publishable pode estar no bundle do navegador; Row Level Security é que
 
 13. Em 11/11/2026, com aprovação explícita do usuário na conversa, a migration `20261111140000_approval_channels_contract_email.sql` foi aplicada ao remoto (dry-run antes listou só ela; depois `upToDate: true`) e o commit `a904b1b` (canais "Contrato" e "E-mail" na aprovação comercial) foi publicado: prévia `b9f2117d.rayzen-marcenaria.pages.dev`, produção `3e46a478.rayzen-marcenaria.pages.dev`. `marcenaria.rayzen.com.br` respondeu HTTP 200 com `index-CqtBj2nB.js`, que contém os novos canais.
 
+## Assistente Claude (Pages Functions) — preparado em 10/12/2026, ainda não publicado
+
+O diretório `functions/` é compilado pelo `wrangler pages deploy` junto com `dist/` e expõe `POST /api/assistant/chat` e `POST /api/assistant/survey`. Variáveis do projeto Pages, em Production e Preview:
+
+```text
+ANTHROPIC_API_KEY        (segredo: npx wrangler pages secret put ANTHROPIC_API_KEY --project-name rayzen-marcenaria)
+SUPABASE_URL             https://frbtknggquivbjofknhk.supabase.co
+SUPABASE_PUBLISHABLE_KEY sb_publishable_... (mesma chave pública do navegador; chave secreta é recusada)
+AI_MONTHLY_LIMIT_USD     limite mensal em dólares; ausente ou 0 = assistente fechado
+ASSISTANT_MODEL          opcional; padrão claude-opus-5-5
+```
+
+Ordem segura, com aprovação humana em cada passo remoto:
+1. Aplicar `20261210100000_ai_usage_events.sql` no remoto, com dry-run antes.
+2. Cadastrar as variáveis e o segredo acima. A chave é digitada pela pessoa no prompt do Wrangler e nunca colada na conversa.
+3. Publicar a prévia.
+4. Ensaiar com conta real: chat, fotos com consentimento, 401 sem login e 429 com limite baixo.
+5. Publicar a produção.
+
+Em desenvolvimento, `.dev.vars` (ignorado pelo Git) substitui as variáveis; veja `.dev.vars.example`.
+
 ## Ainda necessário
 
 - regra de acesso à prévia e responsável pela aprovação de publicação;

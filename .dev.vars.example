@@ -1,0 +1,6 @@
+# Copy to .dev.vars (ignored by Git) for `npx wrangler pages dev dist`.
+# Never commit real values. Type the Anthropic key yourself; do not paste it in chats.
+ANTHROPIC_API_KEY=
+SUPABASE_URL=http://127.0.0.1:54321
+SUPABASE_PUBLISHABLE_KEY=
+AI_MONTHLY_LIMIT_USD=5
