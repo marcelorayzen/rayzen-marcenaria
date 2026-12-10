@@ -27,9 +27,9 @@ jobs:
       - name: Reject tracked environment files
         shell: bash
         run: |
-          tracked_environment_files="$(git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v -E '(^|/)\.env\.example$' || true)"
+          tracked_environment_files="$(git ls-files | grep -E '(^|/)(\.env|\.dev\.vars)($|\.)' | grep -v -E '(^|/)(\.env|\.dev\.vars)\.example$' || true)"
           if [ -n "$tracked_environment_files" ]; then
-            echo "Environment files must not be tracked. Keep only .env.example."
+            echo "Environment files must not be tracked. Keep only .env.example and .dev.vars.example."
             echo "$tracked_environment_files"
             exit 1
           fi

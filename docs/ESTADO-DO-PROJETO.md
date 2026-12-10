@@ -12,6 +12,47 @@ Direção confirmada: projeto/ambiente → móveis paramétricos → peças/ferr
 
 Próximo trabalho: ensaiar o vínculo local/remoto e o isolamento com as duas contas existentes, completar recuperação em outro dispositivo e continuar o plano de corte a partir dos contratos já introduzidos. Os demais cadastros não bloqueiam desenvolvimento. Plano de corte e IA fazem parte da primeira versão operacional. A limpeza local no logout continua requisito pendente, não comportamento demonstrado.
 
+## Assistente Claude — 10/12/2026 (código e testes locais; nada aplicado no remoto nem publicado)
+
+Decisões do usuário nesta data:
+- o Claude fica disponível só para quem fez login com perfil interno;
+- ele tem duas funções: ler fotos e propor medidas, observações e pendências, e um chat que propõe alterações de largura, altura, profundidade e espessura do balcão;
+- a chamada roda numa Cloudflare Pages Function;
+- a política de dados é "mínimo seguro".
+
+O que foi entregue:
+- **Contratos e testes.**
+  - `src/counterChatProposal.ts` traz o parse estrito e a aplicação só do que foi aceito, validada por `validateCounter`.
+  - `src/assistantRequest.ts` valida o pedido. Fotos sem consentimento recebem o código `consent-required`; o limite é de 6 fotos e 4 MB em base64 cada, só JPEG, PNG ou WebP.
+  - `src/assistantSchemas.ts` traz os schemas compatíveis com structured outputs.
+- **Function.**
+  - O núcleo é `functions/_lib/assistantHandler.ts`, que segue esta ordem: token Bearer → `auth.getUser` → `is_internal_user` → contrato → limite mensal → provedor → parse estrito da saída.
+  - O adaptador `anthropicProvider.ts` usa o modelo `claude-opus-5-5` com effort `medium`, structured output e fallback do servidor `default`.
+  - O Supabase é acessado sempre com o JWT do próprio usuário. Nenhuma chave `service_role` é usada.
+- **Banco.** A migration `20261210100000_ai_usage_events.sql` cria um log append-only que guarda só quem chamou, modelo, tokens, custo estimado, status, número de fotos e consentimento. Nunca guarda conteúdo. Também cria a RPC `ai_usage_month_total()`, usada no limite mensal (`AI_MONTHLY_LIMIT_USD`; sem valor ou com 0, o assistente fica fechado).
+- **Interface.**
+  - O chat usa o Claude quando há login; sem login, volta ao parser local.
+  - O painel "Ler fotos do levantamento" exige o checkbox de consentimento do cliente. Cada item tem Aceitar/Rejeitar, e o que for aceito cria uma revisão nova.
+  - As fotos citadas passam a ser `evidence` do snapshot e acompanham as revisões seguintes.
+  - O assistente fica bloqueado quando há rascunho não salvo ou quando a revisão já foi aprovada ou liberada.
+- **Verificação local.**
+  - `npm.cmd run check`: 51 arquivos, 217 testes e build.
+  - pgTAP local: 70/70, sendo 10 novos.
+  - `wrangler pages dev` com Supabase local:
+    - sem token → 401;
+    - token falso → 401;
+    - usuário sem perfil → 403;
+    - com perfil e sem chave → 503 `not-configured`;
+    - foto sem consentimento → 403.
+  - O bundle do navegador não contém o SDK nem a chave.
+  - A chamada real ao Claude **não** foi exercitada, porque não há chave configurada.
+- **Pendências humanas:**
+  - criar a chave na Anthropic e cadastrá-la como segredo do Pages;
+  - definir `AI_MONTHLY_LIMIT_USD`;
+  - aplicar a migration no remoto;
+  - publicar;
+  - provisionar os perfis reais da equipe.
+
 ## Estado confirmado
 
 Incremento após `413345b` em 10/11/2026 (somente código e testes locais; nada aplicado no remoto):
@@ -54,7 +95,7 @@ Validação humana relatada em 9/11/2026: o usuário confirmou que impressão e 
 1. **Modelo de domínio A1:** há um contrato local inicial para proveniência de medidas, evidências, pendências, interferências e paredes, com uso parcial na interface; a migration ainda não define de forma versionada ambientes, móveis, peças calculadas e propostas descritos no backlog, nem há persistência remota.
 2. **Provisionamento de identidade:** o login interno por e-mail/senha já tem painel no app; a equipe confirmada é Kevin (marceneiro), Moises (marceneiro e representante), Marcelo (marceneiro) e Tais (representante). Um perfil de representante de teste já foi provisionado; faltam os usuários reais e os testes de permissões por papel.
 3. **RLS demonstrada:** é necessário testar ao menos cliente, representante, marceneiro, membro sem privilégio e visitante anônimo: isolamento entre projetos, upload/download privado, convite por telefone, aprovação comercial e liberação técnica.
-4. **Dados e retenção:** o levantamento offline em rascunho local foi decidido; após sincronização bem-sucedida, sair da conta apaga a cópia local. Ainda faltam retenção, backup/restauração, segurança do dispositivo, tipos e limites de arquivo e o caminho para dados reais. Não enviar fotos, nomes, medidas ou anexos a IA externa antes da política aprovada.
+4. **Dados e retenção:** o levantamento offline em rascunho local foi decidido; após sincronização bem-sucedida, sair da conta apaga a cópia local. Ainda faltam retenção, backup/restauração, segurança do dispositivo, tipos e limites de arquivo e o caminho para dados reais. Política de IA decidida em 10/12/2026 ("mínimo seguro"): fotos só vão ao Claude com o consentimento do cliente confirmado na tela, nada além da auditoria de uso fica guardado no servidor e há um limite de custo mensal. A retenção do lado do provedor segue os termos da API da Anthropic.
 
 ## Próxima fatia recomendada
 

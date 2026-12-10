@@ -1,12 +1,12 @@
 import { useMemo, useState, type ChangeEvent } from "react";
 import { BrowserPhotoAttachments, createPhotoAttachment, maxPhotoBytes, type PhotoAttachment } from "./photoAttachments";
 
-function storageKey(projectId: string, revisionId: string) {
+export function photoStorageKey(projectId: string, revisionId: string) {
   return `rayzen-marcenaria:project:${projectId}:revision:${revisionId}:photos:v1`;
 }
 
 export function PhotoAttachmentPanel({ projectId, revisionId }: { projectId: string; revisionId: string }) {
-  const store = useMemo(() => new BrowserPhotoAttachments(window.localStorage, storageKey(projectId, revisionId)), [projectId, revisionId]);
+  const store = useMemo(() => new BrowserPhotoAttachments(window.localStorage, photoStorageKey(projectId, revisionId)), [projectId, revisionId]);
   const [photos, setPhotos] = useState<PhotoAttachment[]>(() => store.load());
   const [note, setNote] = useState("");
   const [linkedRecordIds, setLinkedRecordIds] = useState("");

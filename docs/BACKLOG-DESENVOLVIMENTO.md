@@ -118,6 +118,13 @@ O roteiro de execução em fases, com limites e critérios para delegação a ou
 - **Decisão parcial em 11/11/2026:** provedor Claude (Anthropic), chamado por função no servidor (a chave nunca vai ao navegador); pode receber texto, parâmetros do projeto **e fotos da visita**. A IA só propõe operações tipadas; humano confirma e o motor determinístico calcula. Ficha exigida por `CONTRATO-USO-DE-DADOS.md` ainda incompleta: retenção de conversas/fotos enviadas, consentimento do cliente específico para envio de fotos à IA, remoção de dados identificáveis (nome, telefone, endereço) antes do envio, limite de custo e comportamento em indisponibilidade. Configurar a chave e publicar a função exige ação e aprovação humanas.
 - **Revisão em 11/11/2026:** o provedor não deve ficar preso ao Claude. O usuário quer poder trocar entre provedores externos (Claude, GPT etc.) e avaliar um **agente local autônomo** rodando em um computador/notebook da marcenaria. Consequência de arquitetura: o contrato de operações tipadas (D1) e a validação pelo motor determinístico ficam independentes do provedor; cada provedor é um adaptador. Ainda não decidido: qual máquina hospeda o agente local (CPU/GPU/memória), qual modelo local, como ele se autentica no Supabase sem chave `service_role` e o que significa "adiantar por chat" (somente propostas para confirmação humana, como hoje, ou ações sem confirmação).
 - **Decisão em 11/11/2026 (substitui a avaliação do agente local):** o agente local não compensa; usar provedores externos (Claude e GPT) por adaptador intercambiável. A ordem de trabalho da IA é: (1) ler fotos da visita, propor e anotar medidas e pendências; (2) montar o ambiente a partir das medidas e imagens; (3) montar os móveis a partir da conversa; (4) depois, materiais, custos e orçamento. Com a aprovação comercial registrada, segue para plano de corte e liberação técnica. Em todas as etapas a IA só propõe; o humano confirma e o motor determinístico calcula. Ponto a confirmar: "conectado por conta" — um app web chama o provedor por chave de API da organização (cobrança por uso), não pela assinatura pessoal de chat; a chave fica nos segredos do servidor.
+- **Decisão em 10/12/2026 (fecha a ficha mínima):**
+  - **Retenção:** o servidor não guarda fotos, mensagens nem respostas. Fica só `ai_usage_events` (uso e resultado).
+  - **Consentimento:** é obrigatório marcar a autorização do cliente por envio de fotos. O servidor recusa sem ela, e o banco também recusa o registro sem ela.
+  - **Custo:** há um limite mensal (`AI_MONTHLY_LIMIT_USD`) para a organização inteira.
+  - **Indisponibilidade:** o app segue manual e o chat local continua funcionando.
+  - **Hospedagem e acesso:** a chamada roda numa Cloudflare Pages Function e só atende quem tem login e perfil interno.
+  - **Ainda aberto:** remover dados identificáveis antes do envio. Hoje vão apenas fotos, nota e textos do projeto, sem o cadastro do cliente.
 - **Aceite:** a decisão está documentada; anexos e dados identificáveis não são enviados por padrão; usuário pode continuar edição manual se o agente falhar.
 - **Dependências:** A2, D1.
 
@@ -125,6 +132,7 @@ O roteiro de execução em fases, com limites e critérios para delegação a ou
 
 - **Tarefa:** transformar mensagens em propostas usando contrato limitado de operações; usar seleção atual, evidências e dados do projeto apenas dentro da política aprovada.
 - **Tarefa:** fazer perguntas quando faltarem unidade, alvo, posição ou medida; não executar instruções arbitrárias nem aceitar texto do modelo como cálculo.
+- **Implementado em 10/12/2026 (código e testes locais, ainda não publicado):** chat com o Claude via `/api/assistant/chat` e contrato `src/counterChatProposal.ts`. As alterações são só de parâmetros do balcão, cada uma com aceite individual e validação por `validateCounter`. A tarefa (1) de D2 (fotos → registros) fica em `/api/assistant/survey`, no painel `AssistantSurveyPanel`. A chamada real ao Claude ainda não foi ensaiada.
 - **Aceite:** cenários de teste cobrem alteração explícita, referência à seleção, pergunta ambígua, dado ausente, operação inválida e indisponibilidade; só confirmação humana aplica proposta; cálculo final passa pelo motor determinístico.
 - **Dependências:** D1, D2; C3 para experiência integrada.
 

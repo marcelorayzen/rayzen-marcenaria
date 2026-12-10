@@ -3354,3 +3354,77 @@ tr:focus-visible {
     display: none;
   }
 }
+
+/* Assistant (Claude) proposals: review list with explicit accept/reject. */
+.assistant-survey > div:not(.assistant-proposal) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.assistant-photo-choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  background: var(--white);
+}
+
+.assistant-photo-choice img {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+}
+
+.assistant-consent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  font-weight: 600;
+}
+
+.assistant-proposal {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  background: var(--white);
+}
+
+.assistant-proposal ul {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.assistant-proposal li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.assistant-proposal li button {
+  margin-left: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  cursor: pointer;
+}
+
+.assistant-proposal li button[aria-pressed="true"] {
+  border-color: var(--navy);
+  background: var(--navy);
+  color: var(--white);
+}
+
+.assistant-proposal small {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--muted);
+}
